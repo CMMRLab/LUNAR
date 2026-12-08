@@ -352,7 +352,8 @@ def main(files, parent_dir, newfile, atom_style, generate_map_file, write_rxn_mo
                         title = 'Map file: bond_react_merge: {} auto-generated mapfile for {}  ->  {}    rxnid: {}'.format(version, os.path.basename(pre.filename), os.path.basename(post.filename), pre_rxnid)
                         auto_gen_map_file.write_map(filename+'_commented.txt', pre2post, title, version, comment_flag=True)
                         auto_gen_map_file.write_map(filename+'.txt', pre2post, title, version, comment_flag=False)
-                        auto_gen_map_file.generate_figure(pre2post, filename+'.jpeg')
+                        try: auto_gen_map_file.generate_figure(pre2post, filename+'.jpeg')
+                        except: pass
                     
                     # Apply any molecule_file_options if lst is not empty
                     if molecule_file_options:

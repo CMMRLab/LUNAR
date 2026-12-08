@@ -1182,7 +1182,8 @@ def write_map(filename, pre2post, title, version, comment_flag):
 
 # Function to generate cost matrix plot
 def generate_figure(pre2post, filename):
-    plt.close('all')
+    try: plt.close('all')
+    except: pass
 
     #----------------------------------#
     # Build common atom-id index space #
