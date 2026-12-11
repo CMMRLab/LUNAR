@@ -30,46 +30,113 @@ def get_encoding(path):
 
 # Function to parse out the mode dictionary from a LAMMPS
 # script comment section that starts with '#MODE:'
-def parse(lmp_script, log=None):
+# def parse(lmp_script, log=None):
     
-    # Parse the lines that start with '#MODE:',
-    # to get the mode from the lmp_script file
-    encoding = get_encoding(lmp_script)
+#     # Parse the lines that start with '#MODE:',
+#     # to get the mode from the lmp_script file
+#     encoding = get_encoding(lmp_script)
+#     lines = []
+#     with open(lmp_script, 'r', encoding=encoding, errors='ignore') as f:
+#         for line in f:
+#             line = line.strip()
+#             if line.startswith('#MODE:'):
+#                 code = line.replace('#MODE:', '')
+#                 code = code.strip()
+#                 lines.append(code)
+                
+
+#     # Try getting the mode from the pasred mode lines
+#     basename = os.path.basename(lmp_script)
+#     mode, success = {}, False
+#     if lines:
+#         if log is not None: log.out(f'\n\nGetting mode from: {basename} ')
+#         try:
+#             # Safely use exec() with no built-ins to get
+#             # the mode dictionary from the script
+#             globals_dict = {"__builtins__": {}}  # no built-ins
+#             locals_dict = {} 
+#             exec('\n'.join(lines), globals_dict, locals_dict)
+#             mode = locals_dict['mode']
+#             success = True
+#         except: 
+#             if log is not None:
+#                 log.out(f' - Failed to parse mode from: {basename}')
+    
+#     # Check that the mode has all needed keys
+#     if success:
+#         required = ['auto_script', 'build_script', 'build_directory',
+#                     'auto_submit', 'lmp_array', 'batch_array']
+#         if set(required) <= mode.keys():
+#             mode['lmp_script'] = lmp_script
+#             if log is not None: log.out(f' - Successfully parsed mode from: {basename}')
+#         else: mode = {}
+#     return mode
+
+def parse(lmp_script, log=None):
+    import ast
+
+    def read_value(node, values):
+        # Resolve references such as 'lmp_array': lmp_array.
+        if isinstance(node, ast.Name):
+            if node.id not in values:
+                raise ValueError(f'Undefined name {node.id!r} in #MODE block')
+            return values[node.id]
+
+        # Dictionary values can reference earlier assignments.
+        if isinstance(node, ast.Dict):
+            result = {}
+            for key, value in zip(node.keys, node.values):
+                result[ast.literal_eval(key)] = read_value(value, values)
+            return result
+
+        # Handles literals such as strings, numbers, and lists of filenames.
+        return ast.literal_eval(node)
+
+    prefix = '#MODE:'
     lines = []
+    encoding = get_encoding(lmp_script)
     with open(lmp_script, 'r', encoding=encoding, errors='ignore') as f:
         for line in f:
             line = line.strip()
-            if line.startswith('#MODE:'):
-                code = line.replace('#MODE:', '')
-                code = code.strip()
-                lines.append(code)
-                
+            if line.startswith(prefix):
+                lines.append(line[len(prefix):].strip())
 
-    # Try getting the mode from the pasred mode lines
+    if not lines:
+        return {}
+
     basename = os.path.basename(lmp_script)
-    mode, success = {}, False
-    if lines:
-        if log is not None: log.out(f'\n\nGetting mode from: {basename} ')
-        try:
-            # Safely use exec() with no built-ins to get
-            # the mode dictionary from the script
-            globals_dict = {"__builtins__": {}}  # no built-ins
-            locals_dict = {} 
-            exec('\n'.join(lines), globals_dict, locals_dict)
-            mode = locals_dict['mode']
-            success = True
-        except: 
-            if log is not None:
-                log.out(f' - Failed to parse mode from: {basename}')
-    
-    # Check that the mode has all needed keys
-    if success:
-        required = ['auto_script', 'build_script', 'build_directory',
-                    'auto_submit', 'lmp_array', 'batch_array']
-        if set(required) <= mode.keys():
-            mode['lmp_script'] = lmp_script
-            if log is not None: log.out(f' - Successfully parsed mode from: {basename}')
-        else: mode = {}
+    if log is not None:
+        log.out(f'\n\nGetting mode from: {basename}')
+
+    try:
+        values = {}
+        for stmt in ast.parse('\n'.join(lines)).body:
+            if not (isinstance(stmt, ast.Assign)
+                    and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)):
+                raise ValueError('Expected a simple assignment in #MODE block')
+
+            name = stmt.targets[0].id
+            values[name] = read_value(stmt.value, values)
+
+        mode = values.get('mode')
+        if not isinstance(mode, dict):
+            raise ValueError("Expected a dictionary named 'mode'")
+
+        required = {'auto_script', 'build_script', 'build_directory',
+                    'auto_submit', 'lmp_array', 'batch_array'}
+        missing = required.difference(mode)
+        if missing:
+            raise ValueError(f"Missing required keys: {', '.join(sorted(missing))}")
+
+    except (SyntaxError, ValueError, TypeError, RecursionError) as err:
+        if log is not None:
+            log.out(f' - Failed to parse mode from {basename}: {err}')
+        return {}
+
+    mode['lmp_script'] = lmp_script
+    if log is not None:
+        log.out(f' - Successfully parsed mode from: {basename}')
     return mode
 
 

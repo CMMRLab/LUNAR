@@ -735,7 +735,7 @@ class GUI:
         
     # Closing command    
     def closing(self):
-        print('Terminating xrd_analysis GUI'); self.root.destroy();
+        print('Terminating array_lmp_script GUI'); self.root.destroy();
         return
     
     # Function to toggle if replacing log file during loading mode

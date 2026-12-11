@@ -15,10 +15,15 @@ Notes for formatting this file
 
 
 -------------------------------------------------------------------------------------------------------------
-LUNAR (version 08December2026)
+LUNAR (version 11December2026)
 
 Date               Developer   Description
 -------------------------------------------------------------------------------------------------------------
+11December2026    JDK          - array_lmp_script.py: Removed an exec() call, to let that code be safe to put
+                                                      on a public-facing server. The rest of LUNAR, uses minimal
+                                                      calls of eval() in LUNAR/log_analysis.py and now no calls 
+                                                      of exec().
+
 08December2026    JDK          - bond_react_merge.py: Added try/except for making map cost figure, which could
                                                       fail in some python enviroments. This keeps the code running
                                                       even if that figure could not be made.
