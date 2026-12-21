@@ -546,7 +546,7 @@ class GUI:
             
             # Update self.columns
             if os.path.isfile(path):
-                try: keywords = self.keywords.get().split(',')
+                try: keywords = self.keywords_entry.get().split(',')
                 except: keywords = ['Step', 'Temp', 'Density', 'Press', 'TotEng', 'KinEng', 'PotEng', 'Lx', 'Ly', 'Lz']
                 try: 
                     sections = self.sections_entry.get()

@@ -429,7 +429,7 @@ class GUI:
                 
         for i, j  in zip(self.batch_array_find, self.batch_array_replace):
             find = i.get(); replace = j.get()
-            if find != '' and replace != '': 
+            if find != '':# and replace != '': 
                 mode['batch_array'][find] = replace
                 
         for i in self.copy_files:
