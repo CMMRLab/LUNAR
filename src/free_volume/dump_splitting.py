@@ -11,7 +11,6 @@ Houghton, MI 49931
 # Import Necessary Libraries #
 ##############################
 import src.read_dump as read_dump
-import math
 
 #-------------------------------------------------------------#
 # Function for stringing together float values for parameters #
@@ -96,32 +95,6 @@ def topo_dump_to_data(m, box, atoms, filename):
             iz = atom.get('iz', 0.0)
             f.write('{:^6} {:^2} {:^10.6f} {:^15.9f} {:^15.9f} {:^15.9f} {:^2} {:^2} {:^2}\n'.format(i, type_id, q, x, y, z, ix, iy, iz)) 
     return
-
-
-#-----------------------------------------------#
-# Dump Settings parsing that are a string like: #
-#  "start=1; end=10; nevery=1; style=step"      #
-#  "start=1; end=10; nevery=1; style=section"   #
-#-----------------------------------------------#
-# Function to parse misc string into dict of settings 
-def get_misc_setting(setting_string):
-    # Setup the globals namespace to limit scope of what eval() can do
-    allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-    copied_builtins = globals()['__builtins__'].copy()
-    globals_dict = {'e':math.e, 'pi':math.pi}
-    globals_dict['__builtins__'] = {key:copied_builtins[key] for key in allowed_builtins}
-    
-    # Parse misc string
-    setting = {} # {keyword:float or int or Boolean}
-    tmp1 = setting_string.split(';')
-    for tmp2 in tmp1:
-        tmp3 = tmp2.split('=')
-        if len(tmp3) >= 2:
-            i = tmp3[0].strip()
-            try: j = eval(tmp3[1], globals_dict)
-            except: j = str(tmp3[1])
-            setting[i] = j
-    return setting
     
     
 # Test reading dumpfile

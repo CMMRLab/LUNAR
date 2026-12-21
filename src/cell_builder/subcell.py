@@ -12,6 +12,7 @@ Houghton, MI 49931
 ##############################
 import src.cell_builder.random_insertion as random_insertion
 import src.cell_builder.misc_functions as misc_functions
+import src.misc_setting_string_to_dict as string_to_dict
 import random
 import math
 import time
@@ -41,30 +42,8 @@ def parse_domain(domain):
     
     # Strip whitespacing
     domain_only = domain_only.strip()
-    settings = get_misc_setting(settings.strip())
+    settings = string_to_dict.get_misc_setting(settings.strip())
     return domain_only, settings
-
-
-# Function to parse misc string into dict of settings 
-def get_misc_setting(setting_string):
-    # Setup the globals namespace to limit scope of what eval() can do
-    allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-    copied_builtins = globals()['__builtins__'].copy()
-    globals_dict = {'e':math.e, 'pi':math.pi}
-    globals_dict['__builtins__'] = {key:copied_builtins[key] for key in allowed_builtins}
-    
-    # Parse misc string
-    setting = {} # {keyword:float or int or Boolean}
-    tmp1 = setting_string.split(';')
-    for tmp2 in tmp1:
-        tmp3 = tmp2.split('=')
-        if len(tmp3) >= 2:
-            i = tmp3[0].strip()
-            try: j = eval(tmp3[1], globals_dict)
-            except: j = str(tmp3[1])
-            setting[i] = j
-    return setting
-
 
 
 #-------------------------------------#

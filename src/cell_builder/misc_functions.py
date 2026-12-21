@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 @author: Josh Kemppainen
-Revision 1.10
-December 4, 2025
+Revision 1.11
+December 21, 2026
 Michigan Technological University
 1400 Townsend Dr.
 Houghton, MI 49931
@@ -12,6 +12,7 @@ Houghton, MI 49931
 # Import Necessary Libraries #
 ##############################
 import math
+import ast
 import os
 
 
@@ -21,53 +22,54 @@ import os
 #    Rotations = {'x':10, 'y':15, 'z':20}            # {'x':max-rotation, ... }                 #
 #################################################################################################
 def get_dict(string, log):
-    # Setup the globals namespace to limit scope of what eval() can do
-    allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-    copied_builtins = globals()['__builtins__'].copy()
-    globals_dict = {'__builtins__': {key:copied_builtins[key] for key in allowed_builtins} }
-    
     # Setup default options
-    Regions = {} # {'x':[lo-iflag, hi-iflag], 'y':[lo-iflag, hi-iflag], 'z':[lo-iflag, hi-iflag]} 
+    Regions = {} # {'x':[lo-iflag, hi-iflag], 'y':[lo-iflag, hi-iflag], 'z':[lo-iflag, hi-iflag]}
     Rotations = {} # {'x':max-rotation, 'y':max-rotation, 'z':max-rotation}
     Shift = {} # {'x':x-shift, 'y':y-shift, 'z':z-shift}
-    
-    
-    # Function to parse header
+
+
+    # Function to parse header and convert string to dictionary
     def get_string_dict(line):
-        string_dict = '{'; bracket = False; equal = False;
-        count1 = 0; count2 = 0;
-        for i in line:
-            if i == '=': equal = True; continue
-            if i == '{': bracket = True; count1 += 1; continue;
-            if i == '}': bracket = False; count2 += 1; continue;
-            if count1 > 1 or count2 > 1: bracket = False
-            if bracket and equal: string_dict += i
-        string_dict += '}'
-        return string_dict
-    
+        string_dict = line.split('=', 1)[1].strip()
+        if not string_dict.startswith('{'):
+            raise ValueError('Expected dictionary')
+
+        # Find closing bracket and extract dictionary
+        end = string_dict.index('}') + 1
+        string_dict = string_dict[:end]
+
+        # Convert string to dictionary
+        dictionary = ast.literal_eval(string_dict)
+        if not isinstance(dictionary, dict):
+            raise ValueError('Expected dictionary')
+        return dictionary
+
+
     # Try getting Shift
     if 'Shift' in string:
+        keyword = 'Shifts' if 'Shifts' in string else 'Shift'
+        line = string.split(keyword)
         try:
-            line = string.split('Shifts') # Find Shift string 
-            string_dict = get_string_dict(line[-1])
-            Shift = eval(string_dict, globals_dict)
-        except: log.error(f'ERROR could not resolve Shifts = {line[-1]}')
-    
-    # Try getting Region
+            Shift = get_string_dict(line[-1])
+        except (ValueError, SyntaxError, IndexError, TypeError):
+            log.error(f'ERROR could not resolve Shifts = {line[-1]}')
+
+    # Try getting Regions
     if 'Regions' in string:
+        line = string.split('Regions')
         try:
-            line = string.split('Regions') # Find Region string 
-            string_dict = get_string_dict(line[-1])
-            Regions = eval(string_dict, globals_dict)
-        except: log.error(f'ERROR could not resolve Regions = {line[-1]}')
-        
+            Regions = get_string_dict(line[-1])
+        except (ValueError, SyntaxError, IndexError, TypeError):
+            log.error(f'ERROR could not resolve Regions = {line[-1]}')
+
     # Try getting Rotations
     if 'Rotations' in string:
+        line = string.split('Rotations')
         try:
-            line = string.split('Rotation') # Find Rotation string 
-            string_dict = get_string_dict(line[-1])
-            Rotations = eval(string_dict, globals_dict)
-        except: log.error(f'ERROR could not resolve Rotations = {line[-1]}')
+            Rotations = get_string_dict(line[-1])
+        except (ValueError, SyntaxError, IndexError, TypeError):
+            log.error(f'ERROR could not resolve Rotations = {line[-1]}')
+
     return Regions, Rotations, Shift
 
 
@@ -366,3 +368,47 @@ def compute_mass_volume_density(m):
     # Compute density
     density = mass/volume
     return lx, ly, lz, volume, mass, density
+
+
+###############################
+# Test some functions in here #
+###############################
+if __name__ == "__main__":
+    import src.io_functions as io_functions
+
+    # Configure log
+    log = io_functions.LUNAR_logger()
+    log.configure(level='production')
+    #log.configure(level='debug', print2console=False, write2log=False)
+
+    # Define test headers
+    headers = [
+        "LAMMPS datafile",
+        "LAMMPS datafile Regions = {'x':[0, 1], 'y':[0, 2], 'z':[1, 3]}",
+        "LAMMPS datafile Rotations = {'x':90, 'y':180, 'z':360}",
+        "LAMMPS datafile Shifts = {'x':-5.5, 'y':0, 'z':1.25e-3}",
+        "LAMMPS datafile Shift = {'x':10, 'y':20, 'z':30}",
+        "LAMMPS datafile Regions = {'x':[-1, 1]} Rotations = {'z':90}",
+        "LAMMPS datafile Shifts = {'x':5} Regions = {'z':[0, 1]} Rotations = {'y':90}",
+        "LAMMPS datafile Regions={'x':[0,1],'y':[0,1],'z':[0,1]} Rotations={'x':45,'y':90,'z':180} Shifts={'x':-1,'y':0,'z':1}",
+        "LAMMPS datafile Regions = {} Rotations = {} Shifts = {}",
+        "LAMMPS datafile Regions = {'x':[0, 1], 'y':[0, 2], 'z':[1, 3]} Additional header information",
+    ]
+
+    # Loop through test headers
+    for n, header in enumerate(headers, 1):
+        log.out('\n\n{}'.format(100*'-'))
+        log.out(f'Test {n} of {len(headers)}')
+        log.out(f'Header: {header}')
+        log.out(100*'-')
+
+        # Get dictionaries from header
+        Regions, Rotations, Shift = get_dict(header, log)
+
+        # Print results
+        log.out(f'  Regions   = {Regions}')
+        log.out(f'  Rotations = {Rotations}')
+        log.out(f'  Shift     = {Shift}')
+
+    # Show number of warnings and errors
+    log.out_warnings_and_errors()

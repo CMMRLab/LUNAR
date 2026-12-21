@@ -15,6 +15,7 @@ import src.free_volume.array_logging as array_logging
 import src.free_volume.command_line as command_line
 import src.free_volume.out2console as out2console
 import src.free_volume.write_lmp as write_lmp
+import src.misc_setting_string_to_dict as string_to_dict
 import src.glob_wildcards as glob_wildcards
 import src.io_functions as io_functions
 import src.read_dump as read_dump
@@ -93,7 +94,7 @@ def main(topofile, dumpfile, dump_settings, max_voxel_size, mass_map, vdw_radius
         #   dump_settings = 'start=0; end=100000; nevery=10; style=step'
         #   dump_settings = 'start=start; end=end; nevery=1; style=section'
         #   dump_settings = 'start=1; end=10; nevery=2; style=section'
-        dump_dict = dump_splitting.get_misc_setting(dump_settings)
+        dump_dict = string_to_dict.get_misc_setting(dump_settings)
         
         style  = dump_dict.get('style',  'step')
         nevery = dump_dict.get('nevery', 1)
