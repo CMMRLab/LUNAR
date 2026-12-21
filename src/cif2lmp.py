@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 @author: Josh Kemppainen
-Revision 1.1
-May 5, 2026
+Revision 1.2
+Decemember 21, 2026
 Michigan Technological University
 1400 Townsend Dr.
 Houghton, MI 49931
@@ -231,7 +231,7 @@ class read_cif:
 
         for row in rows:
             if len(row) > iop:
-                op = " ".join(row[iop:]).strip()
+                op = row[iop].strip()
                 op = op.strip("'").strip('"')
                 self.symmetry_ops.append(op)
                 
@@ -374,17 +374,9 @@ class Molecule_File:
             element = atom.element
             self.elements.add(element)
         
-            # Apply sym-ops using nuttered eval
-            globals_dict = {'x':x0, 'y':y0, 'z':z0}
+            # Apply symmetry operations
             for sym_op in cif.symmetry_ops:
-                sym_op = sym_op.split(',')
-                if len(sym_op) != 3: continue
-                sym_x, sym_y, sym_z = sym_op
-                
-                # Eval sym-op
-                sx = self.nuttered_eval(sym_x, globals_dict=globals_dict)
-                sy = self.nuttered_eval(sym_y, globals_dict=globals_dict)
-                sz = self.nuttered_eval(sym_z, globals_dict=globals_dict)
+                sx, sy, sz = self.eval_sym_op(sym_op, x0, y0, z0)
                 
                 # Wrap coords
                 wx = self.wrap_frac(sx, tol=1e-8)
@@ -498,11 +490,73 @@ class Molecule_File:
             x = 0.0
         return x
         
-    def nuttered_eval(self, string, globals_dict=None):
-        allowed = {'x': None, 'y': None, 'z': None, "__builtins__": {}}
-        if globals_dict:
-            allowed.update(globals_dict)
-        return eval(string, allowed)
+    # Evaluate crystallographic symmetry operations
+    def eval_sym_op(self, sym_op, x, y, z):
+
+        # Regular expression for matching signed variables,
+        # fractions, integers, and decimal numbers
+        pattern = re.compile(
+            r'([+-]?)\s*'
+            r'(?:'
+            r'([0-9]+)\s*/\s*([0-9]+)|'
+            r'([0-9]+(?:\.[0-9]*)?|\.[0-9]+)|'
+            r'([xyzXYZ])'
+            r')\s*'
+        )
+
+        # Check symmetry operation format
+        if len(sym_op) > 256 or sym_op.count(',') != 2:
+            raise ValueError(f'Invalid symmetry operation: {sym_op!r}')
+
+        # Initialize variables and results
+        variables = {'x': x, 'y': y, 'z': z}
+        results = []
+
+        # Loop through each symmetry operation component
+        for component in sym_op.split(','):
+            expr = component.strip()
+            if not expr:
+                raise ValueError(f'Empty component in symmetry operation: {sym_op!r}')
+
+            # Initialize component value and string position
+            value = 0.0
+            pos = 0
+
+            # Loop through each term in the component
+            while pos < len(expr):
+                match_ = pattern.match(expr, pos)
+
+                # Check for invalid terms or missing operators
+                if not match_ or (pos > 0 and not match_.group(1)):
+                    raise ValueError(f'Invalid symmetry component: {expr!r}')
+
+                # Extract matched information
+                sign, num, den, decimal, axis = match_.groups()
+                factor = -1 if sign == '-' else 1
+
+                # Coordinate variable
+                if axis:
+                    value += factor*variables[axis.lower()]
+
+                # Fractional translation
+                elif num:
+                    if int(den) == 0:
+                        raise ValueError(f'Zero denominator in {expr!r}')
+                    value += factor*int(num)/int(den)
+
+                # Integer or decimal translation
+                else:
+                    value += factor*float(decimal)
+
+                # Advance to the next term
+                pos = match_.end()
+
+            # Save evaluated component
+            results.append(value)
+
+        # Unpack transformed fractional coordinates
+        sx, sy, sz = results
+        return sx, sy, sz
 
     def frac_to_cart(self, fx, fy, fz):
         lx, ly, lz, yz, xz, xy = self.h

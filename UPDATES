@@ -15,10 +15,12 @@ Notes for formatting this file
 
 
 -------------------------------------------------------------------------------------------------------------
-LUNAR (version 11December2026)
+LUNAR (version 21December2026)
 
 Date               Developer   Description
 -------------------------------------------------------------------------------------------------------------
+21December2026    JDK          - atom_typing.py and array_lmp_script.py: Fixed GitHub issue #14.
+
 11December2026    JDK          - array_lmp_script.py: Removed an exec() call, to let that code be safe to put
                                                       on a public-facing server. The rest of LUNAR, uses minimal
                                                       calls of eval() in LUNAR/log_analysis.py and now no calls 
