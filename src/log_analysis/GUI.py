@@ -327,8 +327,8 @@ class GUI:
                                   'Regression Fringe Response Mechanical', 'LAMMPS data (remove from plot)', 'LAMMPS data (apply moving average)',
                                   'LAMMPS data (apply Butterworth filter)', 'LAMMPS data (apply Whittaker-Eilers)', 'LAMMPS data (fit polynomial)',
                                   'LAMMPS data (LOWESS)', 'LAMMPS data (X-sort)', 'LAMMPS data (apply iFFT filter)', 'LAMMPS data (Savitzky-Golay)',
-                                  'write plotted data to csv file', 'DMA-FFT'
-                                  'Calculus: Differentiate Data', 'Calculus: Integrate Data', 'Regression Fringe Response Thermal', 'ACF',
+                                  'write plotted data to csv file',
+                                  'Calculus: Differentiate Data', 'Calculus: Integrate Data', 'Regression Fringe Response Thermal',
                                   'LAMMPS data (apply bin average)', 'LAMMPS data (apply linear-interp)']
         self.supported_methods = sorted(self.supported_methods, key=lambda x: x[0].lower()) # sort list by first letter of each method (x[0].lower())
         self.methods = []; self.xlos = []; self.xhis = []; self.miscs = []; self.names = [];
