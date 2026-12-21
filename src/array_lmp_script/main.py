@@ -13,6 +13,7 @@ Houghton, MI 49931
 import src.array_lmp_script.auto_script_template as auto_script_template
 import src.array_lmp_script.mode_from_script as mode_from_script
 #import src.array_lmp_script.lmp_data_metrics as lmp_data_metrics
+from src.import_mode import import_file
 import src.io_functions as io_functions
 from itertools import product
 import shutil
@@ -22,23 +23,6 @@ import copy
 import sys
 import ast
 import os
-
-
-
-
-#############################################################
-# Function to import file from path useage:                 #
-#  module = import_file('path/to/file/default_density.py')  #
-#  print(module.mode) # print mode dict                     #
-#############################################################
-def import_file(path):
-    from importlib import util
-    root = os.path.basename(path)
-    root = root[:root.rfind('.')]
-    spec = util.spec_from_file_location(root, path)
-    module = util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module  
 
 
 # Parse literal values, numeric products/ratios, and integer ranges

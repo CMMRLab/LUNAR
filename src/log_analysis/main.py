@@ -21,6 +21,7 @@ import src.log_analysis.dma_fft as dma_fft
 import src.misc_setting_string_to_dict as string_to_dict
 import src.io_functions as io_functions
 import src.glob_wildcards as glob_wildcards
+from src.import_mode import import_file
 from matplotlib.backends.backend_pdf import PdfPages
 import matplotlib.pyplot as plt
 from cycler import cycler
@@ -48,21 +49,6 @@ colors = ['tab:blue', 'tab:orange', 'tab:green', 'tab:purple', 'tab:red', 'tab:g
 
 # Set the default color cycle using rcParams
 plt.rcParams['axes.prop_cycle'] = cycler(color=colors)
-
-
-#############################################################
-# Function to import file from path useage:                 #
-#  module = import_file('path/to/file/default_density.py')  #
-#  print(module.mode) # print mode dict                     #
-#############################################################
-def import_file(path):
-    from importlib import util
-    root = os.path.basename(path)
-    root = root[:root.rfind('.')]
-    spec = util.spec_from_file_location(root, path)
-    module = util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module 
 
 
 

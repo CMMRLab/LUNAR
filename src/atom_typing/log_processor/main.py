@@ -13,27 +13,13 @@ import src.atom_typing.log_processor.read_atom_typing as read_atom_typing
 import src.atom_typing.log_processor.keywords as keywords
 import src.glob_wildcards as glob_wildcards
 import src.io_functions as io_functions
+from src.import_mode import import_file
 import matplotlib.pyplot as plt
 import glob
 import time
 import os
 import ast
 import re
-
-
-#############################################################
-# Function to import file from path useage:                 #
-#  module = import_file('path/to/file/default_density.py')  #
-#  print(module.mode) # print mode dict                     #
-#############################################################
-def import_file(path):
-    from importlib import util
-    root = os.path.basename(path)
-    root = root[:root.rfind('.')]
-    spec = util.spec_from_file_location(root, path)
-    module = util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module  
 
 
 # Tables and individual values available from the atom typing logfile
