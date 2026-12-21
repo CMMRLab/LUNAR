@@ -5,6 +5,7 @@ Only plain assignments, data literals, prior names, simple interpolation
 and mode['key'] overrides. Optional restricted wild_switching rules. Python 3.8 or newer.
 """
 import ast
+import copy
 import io
 import math
 import inspect
@@ -207,7 +208,7 @@ def _make_switch(fn, allowed, error):
     return wild_switching
 
 
-def parse_mode(source, filename='<mode>', *, allowed_updates=()):
+def parse_mode(source, filename='<mode>', *, allowed_updates=(), allow_cases=False):
     """Parse UTF-8 text and return the mode dictionary."""
     if not isinstance(source, str):
         raise TypeError('Expected mode source text')
@@ -339,13 +340,111 @@ def parse_mode(source, filename='<mode>', *, allowed_updates=()):
 
     if isinstance(allowed_updates, str): raise TypeError('Pass a collection of keys')
     allowed = frozenset(allowed_updates)
-    switch = None
-    linked = False
+    # Optional XRD case lists. No user function is compiled or imported.
+    def case_list(fn):
+        a = fn.args
+        if (a.args or a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg
+                or fn.decorator_list or fn.returns or getattr(fn, 'type_params', [])):
+            error(fn, 'expected plain mode_switching() without arguments')
+        body = list(fn.body)
+        if ast.get_docstring(fn) is not None: body.pop(0)
+        if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
+            error(fn, 'expected a final return of case dictionaries')
+
+        # Reuse the bounded data reader with a separate, function-local scope.
+        # No names or objects from the calling application are available here.
+        nonlocal variables
+        outer = variables
+        variables = {}
+        try:
+            for stmt in body[:-1]:
+                if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
+                    error(stmt, 'only local assignments are permitted in mode_switching')
+                target, expr = stmt.targets[0], stmt.value
+                if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+                        and expr.func.attr == 'copy'):
+                    receiver = expr.func.value
+                    if (expr.args or expr.keywords or not isinstance(receiver, ast.Name)
+                            or type(variables.get(receiver.id)) is not dict):
+                        error(expr, 'expected a local dictionary followed by .copy()')
+                    # Never dispatch the method named in the file.
+                    value = copy_value(expr, variables[receiver.id], 0)
+                else:
+                    value = read(expr)
+                if isinstance(target, ast.Name) and not target.id.startswith('__'):
+                    if target.id in reserved: error(target, 'reserved callback name')
+                    variables[target.id] = value
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    data = variables.get(target.value.id)
+                    key = target.slice
+                    if hasattr(ast, 'Index') and isinstance(key, ast.Index): key = key.value
+                    if (type(data) is not dict or not isinstance(key, ast.Constant)
+                            or type(key.value) is not str or key.value not in data
+                            or key.value in reserved):
+                        error(target, 'expected an existing local dictionary key')
+                    data[key.value] = value
+                else:
+                    error(target, 'invalid case assignment')
+            cases = read(body[-1].value)
+            full = 'mode' in variables
+            template = variables.get('mode')
+        finally:
+            variables = outer
+
+        if type(cases) not in (list, tuple) or not 1 <= len(cases) <= 100:
+            error(fn, 'expected 1 to 100 cases')
+        if full and (type(template) is not dict or not
+                     {'xrdfile', 'steps', 'peaks', 'file_reader', 'parent_directory'} <= template.keys()):
+            error(fn, 'local mode must be a complete XRD configuration')
+        for case in cases:
+            if type(case) is not dict or any(type(k) is not str or k in reserved for k in case):
+                error(fn, 'expected plain case dictionaries without callback keys')
+            if full and case.keys() != template.keys():
+                error(fn, 'complete cases must have the same keys as the local mode')
+            if not full and not case.keys() <= allowed:
+                error(fn, 'case overrides must use approved settings')
+        return cases, full
+
+    functions = {}
+    linked = set()
+    reserved = ('wild_switching', 'mode_switching')
     for statement in tree.body:
         if isinstance(statement, ast.FunctionDef):
-            if not allowed or switch is not None:
+            name = statement.name
+            if not allowed or name in functions:
                 error(statement, 'switching disabled or duplicate function')
-            switch = _make_switch(statement, allowed, error)
+            if name == 'mode_switching' and allow_cases:
+                overrides, full_cases = case_list(statement)
+
+                def mode_switching(base=None):
+                    current = mode if base is None else base
+                    result = []
+                    for changes in overrides:
+                        if full_cases:
+                            # The case supplies its own settings. Only the file-level
+                            # wildcard rule is inherited. Never recurse into case generation.
+                            case = copy.deepcopy(changes)
+                            if current.get('wild_switching') is not None:
+                                case['wild_switching'] = current['wild_switching']
+                            result.append(case)
+                            continue
+                        if not changes.keys() <= current.keys():
+                            error(fn_cases, 'case cannot introduce new mode keys')
+                        case = copy.deepcopy({k:v for k,v in current.items() if k != 'mode_switching'})
+                        case.update(copy.deepcopy(changes))
+                        result.append(case)
+                    return result
+
+                fn_cases = statement
+                mode_switching.full_cases = full_cases
+                mode_switching.case_count = len(overrides)
+                callback = mode_switching
+            elif name == 'wild_switching':
+                callback = _make_switch(statement, allowed, error)
+            else:
+                error(statement, 'unsupported mode function ' + name)
+            callback.mode_source = ast.get_source_segment(source, statement)
+            functions[name] = callback
             continue
         if (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant)
                 and isinstance(statement.value.value, str)):
@@ -354,19 +453,19 @@ def parse_mode(source, filename='<mode>', *, allowed_updates=()):
             error(statement, 'expected a single assignment')
         target = statement.targets[0]
         if isinstance(target, ast.Name) and not target.id.startswith('__'):
-            if target.id == 'wild_switching': error(target, 'reserved function name')
+            if target.id in reserved: error(target, 'reserved function name')
             if target.id == 'mode':
-                linked = False
+                linked = set()
                 data = statement.value
                 if isinstance(data, ast.Dict):
                     for i, item in enumerate(data.values):
-                        if isinstance(item, ast.Name) and item.id == 'wild_switching':
+                        if isinstance(item, ast.Name) and item.id in reserved:
                             key = data.keys[i]
-                            if (not switch or not isinstance(key, ast.Constant)
-                                    or key.value != 'wild_switching'):
-                                error(item, 'expected a declared wild_switching rule')
+                            if (item.id not in functions or not isinstance(key, ast.Constant)
+                                    or key.value != item.id):
+                                error(item, 'expected matching declared rule')
                             data.values[i] = ast.copy_location(ast.Constant(value=None), item)
-                            linked = True
+                            linked.add(item.id)
             variables[target.id] = read(statement.value)
         elif (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
               and target.value.id == 'mode' and isinstance(variables.get('mode'), dict)):
@@ -374,7 +473,7 @@ def parse_mode(source, filename='<mode>', *, allowed_updates=()):
             if hasattr(ast, 'Index') and isinstance(key, ast.Index): key = key.value
             if not isinstance(key, ast.Constant) or type(key.value) is not str:
                 error(target, 'mode override requires a literal string key')
-            if key.value == 'wild_switching': error(key, 'reserved function key')
+            if key.value in reserved: error(key, 'reserved function key')
             variables['mode'][key.value] = read(statement.value)
         else:
             error(target, 'invalid assignment target')
@@ -382,13 +481,18 @@ def parse_mode(source, filename='<mode>', *, allowed_updates=()):
     mode = variables.get('mode')
     if not isinstance(mode, dict) or not all(type(key) is str for key in mode):
         raise ModeError(f'{filename}: expected a mode dictionary with string keys')
-    if switch is not None:
-        if not linked: error(tree, 'expected wild_switching reference inside mode')
-        mode['wild_switching'] = switch
+    if functions.keys() != linked:
+        error(tree, 'reference each callback in the final mode dictionary')
+    for name in reserved:
+        if mode.get(name) is not None:
+            error(tree, 'expected a declared function for ' + name)
+    if 'mode_switching' in functions and not full_cases and any(not c.keys() <= mode.keys() for c in overrides):
+        error(fn_cases, 'case cannot introduce new mode keys')
+    mode.update(functions)
     return mode
 
 
-def read_mode(path, *, allowed_updates=()):
+def read_mode(path, *, allowed_updates=(), allow_cases=False):
     """Read a bounded UTF-8 file, with or without a byte order mark."""
     with open(path, 'rb') as f:
         data = f.read(MAX_BYTES+1)
@@ -397,9 +501,9 @@ def read_mode(path, *, allowed_updates=()):
         source = data.decode('utf-8-sig')
     except UnicodeDecodeError as exc:
         raise ModeError(f'{path}: expected UTF-8 text') from exc
-    return parse_mode(source, str(path), allowed_updates=allowed_updates)
+    return parse_mode(source, str(path), allowed_updates=allowed_updates, allow_cases=allow_cases)
 
 
-def import_file(path, *, allowed_updates=()):
+def import_file(path, *, allowed_updates=(), allow_cases=False):
     """Compatibility wrapper for main.import_file(path).mode."""
-    return SimpleNamespace(mode=read_mode(path, allowed_updates=allowed_updates))
+    return SimpleNamespace(mode=read_mode(path, allowed_updates=allowed_updates, allow_cases=allow_cases))
