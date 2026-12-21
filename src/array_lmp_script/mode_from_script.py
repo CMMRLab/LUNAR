@@ -123,8 +123,10 @@ def parse(lmp_script, log=None):
         if not isinstance(mode, dict):
             raise ValueError("Expected a dictionary named 'mode'")
 
-        required = {'auto_script', 'build_script', 'build_directory',
-                    'auto_submit', 'lmp_array', 'batch_array'}
+        required = {'batch_script', 'auto_script', 'build_script',
+                    'build_directory', 'lmp_script_find',
+                    'build_script_find', 'auto_submit',
+                    'lmp_array', 'batch_array'}#, 'copy_files'}
         missing = required.difference(mode)
         if missing:
             raise ValueError(f"Missing required keys: {', '.join(sorted(missing))}")
