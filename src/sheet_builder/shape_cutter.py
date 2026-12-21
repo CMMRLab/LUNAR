@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 @author: Josh Kemppainen
-Revision 1.0
-June 9, 2025
+Revision 1.1
+December 21, 2026
 Michigan Technological University
 1400 Townsend Dr.
 Houghton, MI 49931
@@ -14,6 +14,7 @@ https://xgeometry.com/formulas/hexagon
 # Import Necessary Libraries #
 ##############################
 import src.sheet_builder.misc_functions as misc_functions
+import src.misc_setting_string_to_dict as string_to_dict
 import math
 
 
@@ -270,41 +271,102 @@ def find_hex_atoms(atoms, parms):
 ########################################
 # Function to get settings from string #
 ########################################
-def get_setting(string, lx, ly, lz, cx, cy, cz, r0, rxc, ryc, rzc, a):
-    # Setup the globals namespace to limit scope of what eval() can do
-    allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-    copied_builtins = globals()['__builtins__'].copy()
-    globals_dict = {}
-    globals_dict['__builtins__'] = {key:copied_builtins[key] for key in allowed_builtins}
-    globals_dict['a'] = a
-    globals_dict['r0'] = r0
-    globals_dict['lx'] = lx
-    globals_dict['ly'] = ly
-    globals_dict['lz'] = lz
-    globals_dict['cx'] = cx
-    globals_dict['cy'] = cy
-    globals_dict['cz'] = cz
-
+def get_setting(string, lx, ly, lz, cx, cy, cz, r0, rxc, ryc, rzc, a):    
+    # Setup dictionary of internally computed variables for parsing cutter strings
+    variables = {'a':   a,
+                 'r0':  r0,
+                 'lx':  lx,
+                 'ly':  ly,
+                 'lz':  lz,
+                 'cx':  cx,
+                 'cy':  cy,
+                 'cz':  cz,
+                 'rxc': rxc,
+                 'ryc': ryc,
+                 'rzc': rzc}
     
-    # Parse misc string
-    setting = {} # {keyword:float or int or Boolean}
-    tmp1 = string.split(';')
-    for tmp2 in tmp1:
-        tmp3 = tmp2.split('=')
-        if len(tmp3) >= 2:
-            i = tmp3[0].strip()
-            try: j = eval(tmp3[1], globals_dict)
-            except: j = str(tmp3[1])
-            if j == 'a': j = a
-            if j == 'lx': j = lx
-            if j == 'ly': j = ly
-            if j == 'lz': j = lz
-            if j == 'cx': j = cx
-            if j == 'cy': j = cy
-            if j == 'cz': j = cz
-            if j == 'r0': j = r0
-            if j == 'rxc': j = rxc
-            if j == 'ryc': j = ryc
-            if j == 'rzc': j = rzc
-            setting[i] = j
-    return setting
+    # Call get misc settings
+    settings = string_to_dict.get_misc_setting(string, variables)
+    return settings
+
+
+if __name__ == '__main__':
+
+    # Define simulation box dimensions
+    lx = 100
+    ly = 200
+    lz = 300
+
+    # Define simulation box center
+    cx = 10
+    cy = 20
+    cz = 30
+
+    # Define center ring centroid
+    rxc = 40
+    ryc = 50
+    rzc = 60
+
+    # Define bond length and apothem
+    r0 = 2
+    a = 3
+
+    # Define test cutter strings
+    strings = [
+        # Test direct variable assignments
+        'shape=hexagon; len=lx; sx=cx; sy=cy; sz=cz; a=r0',
+        'shape=hexagon; len=ly; rxc=rxc; ryc=ryc; rzc=rzc',
+        'shape=hexagon; len=lz; a=a; tol=r0',
+
+        # Test addition and subtraction
+        'shape=hexagon; sx=lx+cx; sy=ly+cy; sz=lz+cz',
+        'shape=hexagon; sx=lx-cx; sy=ly-cy; sz=lz-cz',
+        'shape=hexagon; sx=rxc-cx; sy=ryc-cy; sz=rzc-cz',
+
+        # Test multiplication and division
+        'shape=hexagon; len=lx/2; sx=2*r0; sy=3*r0; sz=4*r0',
+        'shape=hexagon; len=ly/4; sx=2*a; sy=3*a; sz=4*a',
+        'shape=hexagon; len=lz/3; a=10*r0; tol=r0/2',
+
+        # Test negative variables
+        'shape=hexagon; sx=-cx; sy=-cy; sz=-cz',
+        'shape=hexagon; sx=-2*r0; sy=-3*a; sz=-(lx/2)',
+
+        # Test combined mathematical operations
+        'shape=hexagon; sx=(lx+ly)/2; sy=(ly+lz)/2; sz=(lx+lz)/2',
+        'shape=hexagon; sx=2*(cx+r0); sy=3*(cy-a); sz=(cz+rzc)/2',
+        'shape=hexagon; len=lx-2*r0; a=3*(r0+a); tol=r0/4',
+
+        # Test lists and tuples
+        'shape=hexagon; test1=[lx, ly, lz]; test2=(cx, cy, cz)',
+        'shape=hexagon; test1=[lx/2, ly/2, lz/2]; test2=(2*r0, 3*a)',
+        'shape=hexagon; test1=rxc,ryc,rzc',
+
+        # Test strings, integers, floats and scientific notation
+        'shape=hexagon; plane=xy; theta=snowflake; del=in',
+        'shape=hexagon; plane=xz; theta=30; del=out; tol=1e-5',
+        'shape=hexagon; plane=yz; theta=60; a=2.5; tol=1/4',
+
+        # Test mathematical constants
+        'shape=hexagon; theta=pi/2; sx=2*pi; sy=e; sz=pi*r0',
+
+        # Test unsupported expressions
+        'shape=hexagon; sx=unknown; sy=1/0; sz=max(lx,ly)',
+    ]
+
+    # Loop through test cutter strings
+    for n, string in enumerate(strings, 1):
+        print('\n\n{}'.format(100*'-'))
+        print(f'Test {n} of {len(strings)}')
+        print(f'Input: {string}')
+        print(100*'-')
+
+        # Get settings
+        settings = get_setting(string, lx, ly, lz, cx, cy, cz,
+                               r0, rxc, ryc, rzc, a)
+
+        # Print results
+        print('{:<15} {:<40} {:<15}'.format('Setting', 'Value', 'Type'))
+        print(70*'-')
+        for key, value in settings.items():
+            print('{:<15} {:<40} {:<15}'.format(key, str(value), type(value).__name__))
