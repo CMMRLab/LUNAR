@@ -220,6 +220,15 @@ class inputs:
             if string == 'F': return False
             elif string == 'T': return True
             else: print(f'\nERROR Provided tag: {tag} string is {string} which is not T or F. Use T or F string\n'); sys.exit()
+            
+        def string2digit(string):
+            try:
+                return int(string)
+            except (ValueError, TypeError):
+                try:
+                    return float(string)
+                except (ValueError, TypeError):
+                    return None
         
         
         ###############################################
@@ -249,7 +258,8 @@ class inputs:
             
         # set new -atoms2remove option and print confirmation
         if tags['-atoms2remove']:
-            try: self.atoms2remove = [eval(i) for i in tags['-atoms2remove'].split(',')]
+            
+            try: self.atoms2remove = [string2digit(i) for i in tags['-atoms2remove'].split(',')]
             except:
                 print(f'ERROR tag -atoms2remove atomID list could not be converted to ints or floats {tags["-atoms2remove"]}'); sys.exit()
             print('Override confirmation for {:<18} Hard codeded input is being overridden with this input: {}'.format('-atoms2remove', self.atoms2remove))

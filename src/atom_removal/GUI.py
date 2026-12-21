@@ -262,7 +262,7 @@ class atom_removal_GUI:
         parent_directory = self.parent_directory.get() 
         newfile = self.newfile.get()
         atom_style = self.atom_style.get()
-        try: atoms2remove = [eval(i) for i in self.atoms2remove.get().split(',')]
+        try: atoms2remove = [self.string2digit(i) for i in self.atoms2remove.get().split(',')]
         except: 
             atoms2remove = []
             log.GUI_error('ERROR atoms2remove is an empty list')
@@ -294,15 +294,24 @@ class atom_removal_GUI:
         outputs.config(state=tk.DISABLED)
         return
     
+    def string2digit(self, string):
+        try:
+            return int(string)
+        except (ValueError, TypeError):
+            try:
+                return float(string)
+            except (ValueError, TypeError):
+                return None
+    
     # Function to update py script default settings
-    def update_py_script(self):
+    def update_py_script(self):        
         # Get information from GUI
         boolean = {'False':False, 'True':True}
         topofile = io_functions.path_to_string(self.topofile.get())
         parent_directory = io_functions.path_to_string(self.parent_directory.get()) 
         newfile = self.newfile.get()
         atom_style = self.atom_style.get()
-        try: atoms2remove = [eval(i) for i in self.atoms2remove.get().split(',')]
+        try: atoms2remove = [self.string2digit(i) for i in self.atoms2remove.get().split(',')]
         except: atoms2remove = []
         include_type_labels = boolean[self.include_type_labels.get()]
         method = self.method.get()
