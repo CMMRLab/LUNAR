@@ -751,15 +751,22 @@ class GUI:
         ftypes = (('Python files (.py)', '*.py'), ('all files', '*.*'))
         startpath = io_functions.path_to_string(os.path.join(self.pwd, self.modespath))
         path = filedialog.askopenfilename(initialdir=startpath, title='Open mode file?', filetypes=ftypes)
-        if path:
-            self.modespath = os.path.dirname(os.path.abspath(path))
-            path = io_functions.path_to_string(os.path.relpath(path))
-            self.modefile.delete(0, tk.END); self.modefile.insert(0, path);
-            
-            module = main.import_file(path)
-            mode = module.mode
+        if not path: return
+
+        # Read and validate before displaying the new filename.
+        try:
+            mode = main.import_file(path).mode
             self.load_mode(mode)
-        else: self.log.GUI_error('ERROR could not load mode')
+        except (OSError, ValueError, TypeError, KeyError, tk.TclError) as err:
+            self.log.GUI_error(f'ERROR loading mode file {path}: {err}')
+            return
+
+        self.modespath = os.path.dirname(os.path.abspath(path))
+        try: path = os.path.relpath(path)
+        except ValueError: pass  # Windows paths on different drives
+        self.modefile.delete(0, tk.END)
+        self.modefile.insert(0, io_functions.path_to_string(path))
+        return
         
     # Function to get filepath for lmp_script
     def lmp_script_path(self):
