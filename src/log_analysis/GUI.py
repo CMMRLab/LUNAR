@@ -13,6 +13,7 @@ Houghton, MI 49931
 import src.GUI_scale_settings as GUI_scale_settings
 import src.log_analysis.vectorized_string_compute as vectorized_string_compute
 import src.log_analysis.read_log as read_log
+import src.misc_setting_string_to_dict as string_to_dict
 import src.io_functions as io_functions
 import src.log_analysis.main as main
 import src.glob_wildcards as glob_wildcards
@@ -326,7 +327,8 @@ class GUI:
                                   'Regression Fringe Response Mechanical', 'LAMMPS data (remove from plot)', 'LAMMPS data (apply moving average)',
                                   'LAMMPS data (apply Butterworth filter)', 'LAMMPS data (apply Whittaker-Eilers)', 'LAMMPS data (fit polynomial)',
                                   'LAMMPS data (LOWESS)', 'LAMMPS data (X-sort)', 'LAMMPS data (apply iFFT filter)', 'LAMMPS data (Savitzky-Golay)',
-                                  'write plotted data to csv file', 'Calculus: Differentiate Data', 'Calculus: Integrate Data', 'Regression Fringe Response Thermal',
+                                  'write plotted data to csv file', 'DMA-FFT'
+                                  'Calculus: Differentiate Data', 'Calculus: Integrate Data', 'Regression Fringe Response Thermal', 'ACF',
                                   'LAMMPS data (apply bin average)', 'LAMMPS data (apply linear-interp)']
         self.supported_methods = sorted(self.supported_methods, key=lambda x: x[0].lower()) # sort list by first letter of each method (x[0].lower())
         self.methods = []; self.xlos = []; self.xhis = []; self.miscs = []; self.names = [];
@@ -901,23 +903,5 @@ class GUI:
         plt.show()
         return
     
-    def get_misc_setting(self, misc, use_eval=True):
-        # Setup the globals namespace to limit scope of what eval() can do
-        allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-        copied_builtins = globals()['__builtins__'].copy()
-        globals_dict = {}
-        globals_dict['__builtins__'] = {key:copied_builtins[key] for key in allowed_builtins}
-        
-        # Parse misc string
-        setting = {} # {keyword:float or int or Boolean}
-        tmp1 = misc.split(';')
-        for tmp2 in tmp1:
-            tmp3 = tmp2.split('=')
-            if len(tmp3) >= 2:
-                i = tmp3[0].strip()
-                if use_eval:
-                    try: j = eval(tmp3[1], globals_dict)
-                    except: j = str(tmp3[1])
-                else: j = str(tmp3[1])
-                setting[i] = j
-        return setting
+    def get_misc_setting(self, misc):
+        return string_to_dict.get_misc_setting(misc)
