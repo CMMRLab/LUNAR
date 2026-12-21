@@ -19,6 +19,7 @@ import matplotlib as mpl
 from scipy.stats import gaussian_kde
 from scipy.signal import find_peaks, peak_prominences
 import numpy as np
+import ast
 
 
 ##################################
@@ -232,6 +233,99 @@ def regression_intersection(line1, line2, xdata, ydata):
     return intersection, intersects
 
 
+########################################################################
+# Compute one weight per candidate Tg using restricted array arithmetic #
+########################################################################
+def compute_kde_weights(weighting, variables, ntgs):
+    if not isinstance(weighting, str) or len(weighting) > 2048:
+        raise ValueError('Expected a weights expression of at most 2048 characters')
+
+    # Define supported mathematical operators
+    operators = {ast.Add: np.add, ast.Sub: np.subtract, ast.Mult: np.multiply,
+                 ast.Div: np.divide, ast.Pow: np.power, ast.Mod: np.mod,
+                 ast.Lt: np.less, ast.LtE: np.less_equal, ast.Gt: np.greater,
+                 ast.GtE: np.greater_equal, ast.Eq: np.equal, ast.NotEq: np.not_equal}
+
+    # Define supported numpy functions requiring one argument
+    unary = {'sqrt': np.sqrt, 'exp': np.exp, 'log': np.log, 'log10': np.log10,
+             'abs': np.abs, 'square': np.square, 'mean': np.mean, 'sum': np.sum,
+             'min': np.min, 'max': np.max, 'std': np.std, 'isfinite': np.isfinite}
+
+    # Define supported numpy functions requiring two arguments
+    binary = {'minimum': np.minimum, 'maximum': np.maximum, 'power': np.power}
+
+    # Define supported numpy functions requiring three arguments
+    ternary = {'clip': np.clip, 'where': np.where}
+
+    # Define supported Python built-in functions
+    builtins = {'min': min, 'max': max, 'sum': sum, 'abs': abs, 'len': len}
+
+    # Function to convert individual nodes
+    def convert(node):
+
+        # Handle internally computed variables
+        if isinstance(node, ast.Name) and node.id in variables:
+            return variables[node.id]
+
+        # Handle numerical constants
+        if isinstance(node, ast.Constant) or type(node).__name__ == 'Num':
+            value = getattr(node, 'value', None) if isinstance(node, ast.Constant) else node.n
+            if type(value) in (int, float):
+                return float(value)
+
+        # Handle positive and negative signs
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.USub): return np.negative(convert(node.operand))
+            if isinstance(node.op, ast.UAdd): return np.positive(convert(node.operand))
+
+        # Handle mathematical operations
+        if isinstance(node, ast.BinOp) and type(node.op) in operators:
+            return operators[type(node.op)](convert(node.left), convert(node.right))
+
+        # Handle comparison operations
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in operators:
+            return operators[type(node.ops[0])](convert(node.left), convert(node.comparators[0]))
+
+        # Handle Python and numpy functions
+        if isinstance(node, ast.Call) and not node.keywords:
+            func = node.func
+
+            # Python built-in functions
+            if isinstance(func, ast.Name) and func.id in builtins and len(node.args) == 1:
+                return builtins[func.id](convert(node.args[0]))
+
+            # Supported numpy functions
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == 'np':
+                functions = {1: unary, 2: binary, 3: ternary}.get(len(node.args), {})
+                if func.attr in functions:
+                    return functions[func.attr](*(convert(arg) for arg in node.args))
+
+        raise ValueError('Unsupported name, function, argument or operator in weights')
+
+    # Parse weighting expression
+    tree = ast.parse(weighting.strip(), mode='eval')
+    if sum(1 for node in ast.walk(tree)) > 128:
+        raise ValueError('Weights expression is too complex')
+
+    # Compute weights
+    with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+        weights = np.asarray(convert(tree.body), dtype=float)
+
+    # Check dimensions and number of weights
+    if weights.shape != (ntgs,):
+        raise ValueError('Expected one weight per candidate Tg')
+
+    # Clamp weights and replace NaNs
+    weights = np.clip(weights, 0, 1e4)
+    weights = np.nan_to_num(weights, nan=1.0)
+
+    # If all weights evaluate to zero reset weights to ones
+    if np.all(weights == 0):
+        weights = np.ones_like(weights)
+
+    return weights
+
+
 #######################################################################################
 # Function to compute the estimate PDF and all of its properties using a Gaussian KDE #
 #######################################################################################
@@ -312,40 +406,20 @@ def compute_gaussian_kde(xdata, ydata, tgs, slopes, lowers, uppers, widths, boun
             kw = kernel_effective_width # Set scalar value for kernel width
             gd = distance_from_glassy/max(distance_from_glassy) # Set distance-from-glassy weight normalized by max distances
             
-            # Setup the globals namespace to limit scope of what eval() can do
-            allowed_builtins = ['min','max','sum','abs','len','map','range','reversed']
-            copied_builtins = globals()['__builtins__'].copy()
-            globals_dict = {'rw':rw, 'rs':rs, 'kw': kw, 'bw':bw, 'gd':gd}
-            globals_dict['__builtins__'] = {key:copied_builtins[key] for key in allowed_builtins}
-            globals_dict['np'] = globals()['np']
+            # Setup dictionary of internally computed weighting variables
+            variables = {'rw': rw,
+                         'rs': rs,
+                         'kw': kw,
+                         'bw': bw,
+                         'gd': gd}
 
-            # Try computing weights with vectorized numpy and eval
+            # Try computing weights
             try:
-                weights = np.asarray(eval(weighting, globals_dict), dtype=float)
-                weights = np.maximum(weights, 0)   # clamp negatives to zero
-                weights = np.minimum(weights, 1e4) # clamp large values to 1e4
-                weights = np.nan_to_num(weights, nan=1.0) # set Nan's to 1.0
-                
-                # If all weights evaluate to zero reset weights to ones (this is
-                # useful to shut-off weighting with zeros like "0.0*rw + 0.0*rs",
-                # but still keep the syntax for setting weights for testing)
-                weight_set = set(weights)
-                if len(weight_set) == 1 and sum(weight_set) == 0:
-                    weights = np.ones_like(weights)
-                    print(weights)
-                
-                if weights.ndim != 1:
-                    raise ValueError("weights expression must return a 1-D array")
-                
-                if len(weights) != len(tgs):
-                    raise ValueError("weights expression returned the wrong length")
-                
-                if np.any(weights < 0):
-                    raise ValueError("weights must be non-negative")
-                    
-                print('Successfully evaluated weighting compute = "{}"'.format(weighting))
-            except:
-                print('Failed to evaulate weighting compute = "{}". Using weights=None'.format(weighting))
+                weights = compute_kde_weights(weighting, variables, len(tgs))
+                print(f'Successfully evaluated weighting compute = "{weighting}"')
+            except (SyntaxError, ValueError, TypeError, ArithmeticError, RecursionError) as e:
+                weights = None
+                print(f'WARNING failed to compute weights "{weighting}": {e}. Using weights=None')
         
         # Compute KDE and PDF (estimated PDF, but area under curve is ~1.0) for Tg data
         tg_kde_func = gaussian_kde(tgs, bw_method=bw_method, weights=weights)
@@ -614,7 +688,13 @@ def compute(xdata, ydata, min_span, rtemp, settings, x_label, y_label, x_units, 
     # Glassy-forward-first pass (gf1). Starting at lowest temp and walking to the right.
     # Glassy-reverse-first pass (gr1). Starting at max(gf1) and walking to the left.
     # Glassy-forward-first pass (gf2). Starting at max(gr1) and walking to the right.
-    passes, glassy_bounds, glassy_lr = rfr_multi_pass(xdata, ydata, min_span, sequence='FBF', xlo=None, xhi=None)
+    glassy_start = settings.get('glassy_start', None)
+    if glassy_start is None:
+        xlo, xhi = None, None
+    if isinstance(glassy_start, (float, int)):
+        xlo = glassy_start
+        xhi = None
+    passes, glassy_bounds, glassy_lr = rfr_multi_pass(xdata, ydata, min_span, sequence='FBF', xlo=xlo, xhi=xhi)
     gf1, gr1, gf2 = passes
     gf1['color'] = 'tab:cyan'
     gr1['color'] = 'tab:blue'
@@ -638,6 +718,7 @@ def compute(xdata, ydata, min_span, rtemp, settings, x_label, y_label, x_units, 
     # Get any user settings
     tau = settings.get('tau', min_span/4)
     min_tg = settings.get('min_tg', max(glassy_bounds)) # Default to max of glassy bounds if not provided
+    max_tg = settings.get('max_tg', max(xdata))         # Default to max of temperature range if not provided
     
     # Start guess linear sections from different ICs
     xlo = max(glassy_bounds)
@@ -654,6 +735,7 @@ def compute(xdata, ydata, min_span, rtemp, settings, x_label, y_label, x_units, 
         if tg_guess[0] < min(xdata): continue # Tg should be within xdata-span (lower-side)
         if tg_guess[0] > max(xdata): continue # Tg should be within xdata-span (upper-side)
         if tg_guess[0] < min_tg: continue # Skip over too small Tg's based on user inputs 
+        if tg_guess[0] > max_tg: continue # Skip over too large Tg's based on user inputs 
 
         # Compute bound penertaion penality
         bound_penetration = 0.0
@@ -1127,7 +1209,7 @@ def compute(xdata, ydata, min_span, rtemp, settings, x_label, y_label, x_units, 
     pub_figures = False
     #pub_figures = True
     if pub_figures:
-        publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, peak_info, settings, ic_increment)
+        publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, peak_info, settings, ic_increment, glassy_start)
         
 
     return outputs, fig1
@@ -1345,7 +1427,7 @@ def find_intersection(xpoints1, ypoints1, xpoints2, ypoints2, tolerance=1e-12):
     return intersection, vx, vy
 
 # Function to Generate publication figures
-def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, peak_info, settings, ic_increment):
+def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, peak_info, settings, ic_increment, glassy_start):
     from matplotlib.lines import Line2D
     from matplotlib.legend_handler import HandlerTuple
     from matplotlib.patches import Patch
@@ -1453,6 +1535,7 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
     # Setup regions #
     #---------------#
     # Normal regions
+    temperature, volume = csv_data['LAMMPS_data']
     glassy_line_x,  glassy_line_y  = csv_data['Glassy_line']
     rubbery_line_x, rubbery_line_y = csv_data['Rubbery_line']  
     
@@ -1462,10 +1545,18 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
     #cyanish_blue = '#41b6c4ff'
     #light_blue   = '#2c7fb8ff'
     #medium_blue  = '#253494ff'
-    regions = {'Glassy region':           [min(glassy_line_x),  max(glassy_line_x),  '#0097A7'],
-               'Glass transition region': [max(glassy_line_x),  min(rubbery_line_x), '#773786'],
-               'Rubbery region':          [min(rubbery_line_x), max(rubbery_line_x), '#76001c'],#'#640017'],
-              }
+    if glassy_start is None:
+        regions = {'Glassy region':           [min(glassy_line_x),  max(glassy_line_x),  '#0097A7'],
+                   'Glass transition region': [max(glassy_line_x),  min(rubbery_line_x), '#773786'],
+                   'Rubbery region':          [min(rubbery_line_x), max(rubbery_line_x), '#76001c'],#'#640017'],
+                  }
+    else: # TODO: THIS IS A BASIC EXAMPLE AND NEEDS MORE WORK
+        regions = {'1st Glassy region':           [min(temperature),    min(glassy_line_x),  'tab:blue'],
+                   '2nd Glassy region':           [min(glassy_line_x),  max(glassy_line_x),  '#0097A7'],
+                   '1st Glass transition region': [450,                 min(glassy_line_x),  'tab:grey'],
+                   '2nd Glass transition region': [max(glassy_line_x),  min(rubbery_line_x), '#773786'],
+                   'Rubbery region':              [min(rubbery_line_x), max(rubbery_line_x), '#76001c'],#'#640017'],
+                  }
     
     # Beyound normal regions
     xpeaks, ypeaks  = csv_data['Tg_KDE_peaks']
@@ -1488,6 +1579,77 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
     for key, value in regions.items():
         print(key, value)
     print('\n\n\n')
+    
+    #---------------------------------------#
+    # Figure0: Noise for Graphical abstract #
+    #---------------------------------------#
+    fs = 12
+    xlo = min(temperature)
+    xhi = max(temperature)
+    ylo = min(volume)
+    yhi = max(volume)
+    print('TEMPERATURE RANGE: ', xlo, xhi)
+    
+    dx  = xhi - xlo
+    dy  = yhi - ylo
+    sf  = 0.2
+    
+    xlo -= sf*dx
+    xhi += sf*dx
+    ylo -= sf*dy
+    yhi += sf*dy
+    
+    # Generate plot
+    fig, ax = plt.subplots(figsize=(dim, dim))
+
+    filt_color = 'tab:blue'
+    ax.plot(temperature, volume, '-', lw=lw, zorder=1, color=filt_color)
+    annotate_curve(ax, temperature, volume, "Filtered curve", 0.60, (30, -20),
+                   color=filt_color, fontsize=legend_fs_scale*fs)
+    
+    yspan                  = max(volume) - min(volume)
+    magnitude              = 1.5/100*(yspan)
+    hot_noise_scale_factor = 5
+    slope_scale_factor     = 3
+    seed                   = 12345678
+    rng                    = np.random.default_rng(seed=seed)
+    
+    # Generate uniform random noise
+    noise = rng.uniform(-magnitude, magnitude, size=len(volume))
+    
+    # Scale noise based on temperature
+    noise_scale = np.linspace(1, hot_noise_scale_factor, len(volume))
+    
+    # Compute and normalize the absolute local slope
+    slope = np.abs(np.gradient(volume, temperature))
+    slope_norm = slope/np.max(slope)
+    
+    # Scale noise based on local slope
+    slope_scale = 1 + (slope_scale_factor - 1)*slope_norm
+    
+    # Apply both scaling factors
+    noise = noise*noise_scale*slope_scale
+    noisy = np.array(volume) + noise
+
+    raw_color = '#bbbbbbff'
+    nevery    = 1
+    ax.plot(temperature[::nevery], noisy[::nevery], '.', ms=ms/2, zorder=0, color=raw_color)
+    annotate_curve(ax, temperature, volume, "MD Simulation", 0.40, (30, -20),
+                   color=raw_color, fontsize=legend_fs_scale*fs)
+    
+    
+    ax.set_xlabel('{}'.format(temp_label), fontsize=fs, color='black')
+    ax.set_ylabel('{}'.format(volume_label), fontsize=fs, color='black')
+    ax.set_xlim( (xlo, xhi) )
+    ax.set_ylim( (ylo, yhi) )
+    
+    ax.tick_params(axis='both', which='major', labelsize=fs)
+    set_axis_thickness(ax, axis_thickness)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.savefig(figname+'_published_FILTER.jpeg', dpi=dpi)
     
 
     
@@ -2188,9 +2350,9 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
 
     
     row_headings = [
-        (ax1, '(a) Forward Fringe R^2: First guess on upper bound'),
-        (ax3, '(b) Backward Fringe R^2: Find final lower bound'),
-        (ax5, '(c) Forward Fringe R^2: Find final upper bound'),
+        (ax1, '(a) Forward Fringe $\mathbf{R}^{\mathbf{2}}$: First guess on upper bound'),
+        (ax3, '(b) Backward Fringe $\mathbf{R}^{\mathbf{2}}$: Find final lower bound'),
+        (ax5, '(c) Forward Fringe $\mathbf{R}^{\mathbf{2}}$: Find final upper bound'),
     ]
     
         
@@ -2470,9 +2632,9 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
             unique_entries.setdefault(label, handle)
     
     row_headings = [
-        (ax1, '(a) Backward Fringe R^2: First guess on lower bound'),
-        (ax3, '(b) Forward Fringe R^2: Find final upper bound'),
-        (ax5, '(c) Backward Fringe R^2: Find final lower bound'),
+        (ax1, '(a) Backward Fringe $\mathbf{R}^{\mathbf{2}}$: First guess on lower bound'),
+        (ax3, '(b) Forward Fringe $\mathbf{R}^{\mathbf{2}}$: Find final upper bound'),
+        (ax5, '(c) Backward Fringe $\mathbf{R}^{\mathbf{2}}$: Find final lower bound'),
     ]
     
     # Reserve space above the top row.
@@ -2658,15 +2820,25 @@ def publication_figures(outputs, csv_data, figname, ic_list, guesses, min_span, 
     ax1.plot(rfr_vx, rfr_vy, '--', lw=lw/6, color=regression_color)
     ax1.plot(*rfr_tg, 'p', ms=ms, mfc=regression_color, mec='black', mew=1.2, label="$T_g$")
     
-    annotate_curve(ax1, (rfr_tg[0]), (rfr_tg[1]), "Most probable $T_g$", 0.30, (20, -20),
-                   color=regression_color, fontsize=legend_fs_scale*fs*0.8)
-    
-    annotate_curve(ax1, glassy_line_x,  glassy_line_y, "Glassy\nlinear\nregression", 0.50, (30, -20),
-                   color=regression_color, fontsize=legend_fs_scale*fs*0.8)
-    
-    annotate_curve(ax1, rubbery_line_x, rubbery_line_y, "Most probable\nrubbery\nlinear\nregression", 0.50, (20, -20),
-                   color=regression_color, fontsize=legend_fs_scale*fs*0.8)
-
+    if glassy_start is None:
+        annotate_curve(ax1, (rfr_tg[0]), (rfr_tg[1]), "Most probable $T_g$", 0.30, (20, -20),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+        
+        annotate_curve(ax1, glassy_line_x,  glassy_line_y, "Glassy\nlinear\nregression", 0.50, (30, -20),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+        
+        annotate_curve(ax1, rubbery_line_x, rubbery_line_y, "Most probable\nrubbery\nlinear\nregression", 0.50, (20, -20),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+    else:
+        annotate_curve(ax1, (rfr_tg[0]), (rfr_tg[1]), "Most probable $T_g$", 0.30, (-80, -10),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+        
+        annotate_curve(ax1, glassy_line_x,  glassy_line_y, "Glassy\nlinear\nregression", 0.50, (-80, 0),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+        
+        annotate_curve(ax1, rubbery_line_x, rubbery_line_y, "Most probable\nrubbery\nlinear\nregression", 0.50, (-80, 0),
+                       color=regression_color, fontsize=legend_fs_scale*fs*0.8)
+        
 
     ax1.set_xlabel('{}'.format(temp_label), fontsize=fs, color='black')
     ax1.set_ylabel('{}'.format(volume_label), fontsize=fs, color='black')
